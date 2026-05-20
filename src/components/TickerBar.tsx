@@ -1,30 +1,51 @@
-// Instrument header bar — SOL/USDC stats (matches old terminal market-bar)
-
-import { useOrderBook, useFills } from "@/store";
-import { fmtPrice } from "@/lib/utils";
+// Instrument header bar — SOL/USDC stats (Binance API)
+import { useState, useEffect, useCallback } from "react";
 import type { FeedStatus } from "@/hooks/useFeed";
 
 interface Props {
   feedStatus?: FeedStatus;
 }
 
-export function MarketBar({ feedStatus }: Props) {
-  const midPrice = useOrderBook((s) => s.midPrice);
-  const spread = useOrderBook((s) => s.spread);
-  const spreadPercent = useOrderBook((s) => s.spreadPercent);
-  const fills = useFills((s) => s.fills);
+interface Ticker {
+  lastPrice: number;
+  priceChangePercent: number;
+  quoteVolume: number;
+  bidPrice: number;
+  askPrice: number;
+}
 
-  // Compute 24h stats from fills
-  const now = Date.now();
-  const fills24h = fills.filter((f) => now - f.timestamp < 24 * 60 * 60 * 1000);
-  const prices = fills24h.map((f) => f.price);
-  const high24h = prices.length > 0 ? Math.max(...prices) : null;
-  const low24h = prices.length > 0 ? Math.min(...prices) : null;
-  const vol24h = fills24h.reduce((sum, f) => sum + f.fillSize, 0);
-  const change24h =
-    prices.length >= 2
-      ? ((prices[prices.length - 1] - prices[0]) / prices[0]) * 100
-      : null;
+const BINANCE_TICKER_URL = "https://api.binance.us/api/v3/ticker/24hr?symbol=SOLUSDT";
+const REFRESH_MS = 10_000;
+
+export function MarketBar({ feedStatus }: Props) {
+  const [ticker, setTicker] = useState<Ticker | null>(null);
+
+  const fetchTicker = useCallback(async () => {
+    try {
+      const res = await fetch(BINANCE_TICKER_URL);
+      if (!res.ok) return;
+      const data = await res.json();
+      setTicker({
+        lastPrice: parseFloat(data.lastPrice),
+        priceChangePercent: parseFloat(data.priceChangePercent),
+        quoteVolume: parseFloat(data.quoteVolume),
+        bidPrice: parseFloat(data.bidPrice),
+        askPrice: parseFloat(data.askPrice),
+      });
+    } catch {
+      // keep last data on error
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchTicker();
+    const id = setInterval(fetchTicker, REFRESH_MS);
+    return () => clearInterval(id);
+  }, [fetchTicker]);
+
+  const spreadPercent = ticker
+    ? ((ticker.askPrice - ticker.bidPrice) / ticker.lastPrice) * 100
+    : null;
 
   return (
     <div className="market-bar">
@@ -62,21 +83,21 @@ export function MarketBar({ feedStatus }: Props) {
         <div className="market-bar-stat">
           <span className="market-bar-label">Mark Price</span>
           <span className="market-bar-value market-bar-value--price">
-            {midPrice != null ? `$${fmtPrice(midPrice)}` : "—"}
+            {ticker ? `$${ticker.lastPrice.toFixed(2)}` : "—"}
           </span>
         </div>
 
         <div className="market-bar-stat">
           <span className="market-bar-label">24h Change</span>
-          <span className={`market-bar-value ${change24h != null ? (change24h >= 0 ? "market-bar-value--positive" : "market-bar-value--negative") : ""}`}>
-            {change24h != null ? `${change24h >= 0 ? "+" : ""}${change24h.toFixed(2)}%` : "—"}
+          <span className={`market-bar-value ${ticker ? (ticker.priceChangePercent >= 0 ? "market-bar-value--positive" : "market-bar-value--negative") : ""}`}>
+            {ticker ? `${ticker.priceChangePercent >= 0 ? "+" : ""}${ticker.priceChangePercent.toFixed(2)}%` : "—"}
           </span>
         </div>
 
         <div className="market-bar-stat">
           <span className="market-bar-label">24h Volume</span>
           <span className="market-bar-value">
-            {vol24h > 0 ? `$${(vol24h * (midPrice ?? 0)).toLocaleString(undefined, { maximumFractionDigits: 0 })}` : "—"}
+            {ticker ? `$${ticker.quoteVolume.toLocaleString(undefined, { maximumFractionDigits: 0 })}` : "—"}
           </span>
         </div>
 

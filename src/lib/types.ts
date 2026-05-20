@@ -12,6 +12,12 @@ export type FeedMessage =
       fill_size: number;
     }
   | { kind: "BookRemove"; pda: string; cause: number }
+  | {
+      kind: "AvlDepth";
+      bids: [number, number][]; // [price_atomic, size_atomic], sorted high→low
+      asks: [number, number][]; // [price_atomic, size_atomic]
+      age_ms: number;
+    }
   | { kind: "Ping" };
 
 export interface OrderBookLevel {

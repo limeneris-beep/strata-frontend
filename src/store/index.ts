@@ -9,8 +9,13 @@ interface OrderBookState {
   midPrice: number | null;
   spread: number | null;
   spreadPercent: number | null;
+  // AVL depth overlay (from backend AvlDepth WS messages — translucent bars)
+  avlBids: OrderBookLevel[];
+  avlAsks: OrderBookLevel[];
+  avlAgeMs: number | null;
 
   setSnapshot: (bids: [number, number][], asks: [number, number][]) => void;
+  setAvlDepth: (bids: [number, number][], asks: [number, number][], ageMs: number) => void;
   removeLevel: (price: number, side: "bid" | "ask") => void;
 }
 
@@ -20,6 +25,9 @@ export const useOrderBook = create<OrderBookState>((set, get) => ({
   midPrice: null,
   spread: null,
   spreadPercent: null,
+  avlBids: [],
+  avlAsks: [],
+  avlAgeMs: null,
 
   setSnapshot: (bids, asks) => {
     const bidLevels: OrderBookLevel[] = bids.map(([p, s]) => ({
@@ -47,6 +55,61 @@ export const useOrderBook = create<OrderBookState>((set, get) => ({
     } else {
       set((s) => ({ asks: s.asks.filter((l) => l.price !== price) }));
     }
+  },
+
+  setAvlDepth: (bids, asks, ageMs) => {
+    const newBids: OrderBookLevel[] = bids.map(([p, s]) => ({
+      price: p,
+      size: s,
+    }));
+    // AvlDepth asks arrive unsorted from Jupiter; sort ascending (low→high)
+    // so asks[0] is the best ask, matching BookSnapshot convention.
+    const newAsks: OrderBookLevel[] = asks
+      .map(([p, s]) => ({ price: p, size: s }))
+      .sort((a, b) => a.price - b.price);
+
+    // Merge by bucketed price so tiny atomic-price shifts don't orphan levels.
+    // Bucket: $0.01 (10,000 atomic) — matches display grouping so Jupiter
+    // price jitter within the same display bucket doesn't create duplicate
+    // merge entries that get pruned on the next poll.
+    const BUCKET = 10_000;
+    const bucketKey = (price: number) => Math.floor(price / BUCKET) * BUCKET;
+
+    const prev = get();
+    const merge = (old: OrderBookLevel[], incoming: OrderBookLevel[]) => {
+      // Build old map keyed by bucket
+      const oldMap = new Map<number, OrderBookLevel & { _misses: number }>();
+      for (const l of old) {
+        const key = bucketKey(l.price);
+        const existing = oldMap.get(key);
+        if (!existing || l.size > existing.size) {
+          // Keep the level with larger size for this bucket
+          oldMap.set(key, { ...l, _misses: ((l as any)._misses ?? 0) });
+        }
+      }
+      const incomingKeys = new Set(incoming.map((l) => bucketKey(l.price)));
+      // Update or insert incoming levels (by bucket)
+      for (const l of incoming) {
+        oldMap.set(bucketKey(l.price), { ...l, _misses: 0 });
+      }
+      // Tick miss counters, prune stale
+      const result: (OrderBookLevel & { _misses: number })[] = [];
+      for (const [key, l] of oldMap) {
+        if (!incomingKeys.has(key)) {
+          l._misses += 1;
+          if (l._misses >= 8) continue; // prune after ~8 polls (~16s at 2s cadence)
+        } else {
+          l._misses = 0;
+        }
+        result.push(l);
+      }
+      // Sort bids descending (high→low), asks ascending (low→high)
+      return result.sort((a, b) => b.price - a.price);
+    };
+
+    const avlBids = merge(prev.avlBids, newBids);
+    const avlAsks = merge(prev.avlAsks, newAsks);
+    set({ avlBids, avlAsks, avlAgeMs: ageMs });
   },
 }));
 
@@ -126,3 +189,15 @@ export const useTradeFormStore = create<TradeFormState>((set) => ({
   selectedPrice: null,
   setSelectedPrice: (p) => set({ selectedPrice: p }),
 }));
+
+// HMR: preserve order book state across Vite hot reloads.
+// Without this, editing the store file creates a fresh Zustand singleton
+// and the WebSocket pushes data into the old store while the UI reads the new one.
+if (import.meta.hot) {
+  import.meta.hot.accept((newModule) => {
+    // Replace the store's state with the current live state so
+    // subscribers don't see a blank reset.
+    const live = useOrderBook.getState();
+    (newModule as any).useOrderBook.setState(live);
+  });
+}

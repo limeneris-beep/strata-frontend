@@ -6,6 +6,7 @@ import { OrderBook } from "@/components/OrderBook";
 import { TradeForm } from "@/components/TradeForm";
 import { MarketBar } from "@/components/TickerBar";
 import { BottomPanels } from "@/components/BottomPanels";
+import { TradingViewChart } from "@/components/TradingViewChart";
 import { useFeed } from "@/hooks/useFeed";
 import { useBalances } from "@/hooks/useBalances";
 import { useWalletStore } from "@/store";
@@ -64,6 +65,7 @@ function AppInner() {
         {/* Chart Panel */}
         <section className="chart-panel">
           <div className="chart-header">
+            <div className="chart-timeframes">
             {timeframeButtons.map((tf) => (
               <button
                 key={tf}
@@ -73,14 +75,10 @@ function AppInner() {
                 {tf}
               </button>
             ))}
+            </div>
           </div>
           <div className="chart-body">
-            <div className="empty-state">
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round">
-                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-              </svg>
-              <span>Price chart coming soon</span>
-            </div>
+            <TradingViewChart timeframe={timeframe} />
           </div>
         </section>
 

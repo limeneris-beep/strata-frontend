@@ -14,6 +14,7 @@ export function useFeed(): FeedStatus {
   const retriesRef = useRef(0);
   const [status, setStatus] = useState<FeedStatus>("disconnected");
   const setSnapshot = useOrderBook((s) => s.setSnapshot);
+  const setAvlDepth = useOrderBook((s) => s.setAvlDepth);
   const removeLevel = useOrderBook((s) => s.removeLevel);
   const addFill = useFills((s) => s.addFill);
 
@@ -50,6 +51,9 @@ export function useFeed(): FeedStatus {
             break;
           case "BookRemove":
             break;
+          case "AvlDepth":
+            setAvlDepth(msg.bids, msg.asks, msg.age_ms);
+            break;
           case "Ping":
             break;
         }
@@ -67,7 +71,7 @@ export function useFeed(): FeedStatus {
     ws.onerror = () => {
       ws.close();
     };
-  }, [setSnapshot, removeLevel, addFill]);
+  }, [setSnapshot, setAvlDepth, removeLevel, addFill]);
 
   const scheduleReconnect = useCallback(() => {
     const delays = [1_000, 2_000, 5_000];
